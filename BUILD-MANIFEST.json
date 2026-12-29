@@ -1,0 +1,23 @@
+{
+  "artifact": "scotch-chess.wasm",
+  "format": "WebAssembly v1 with scotch.assets custom section",
+  "combined_wasm_bytes": 79831912,
+  "stockfish_embedded": true,
+  "stockfish_payload": "Stockfish 19 WASM gzip-compressed inside the main WASM custom section",
+  "stockfish_uncompressed_bytes": 99169054,
+  "stockfish_external_fetch": false,
+  "other_embedded_assets": [
+    "app.js",
+    "mqtt.js",
+    "stockfish-worker.js",
+    "logo.webp",
+    "pieces.webp",
+    "badges.webp"
+  ],
+  "renderer": "C wasm32 geometry core; existing app integrates its output with WebGPU where available",
+  "browser_host": "index.html extracts embedded assets and starts the Stockfish worker from a Blob URL; chess.js remains loaded from cdnjs",
+  "tradeoff": "The complete 79.8 MB main WASM is downloaded on initial load; Stockfish decompression and worker startup are deferred until engine use.",
+  "sha256": "5ff90d6d84090615a0cb2fc418b12301e79031fe069830301b341feab412516a",
+  "loader_revision": "v2 cache-busting + legacy service-worker/cache cleanup",
+  "main_wasm_sha256": "5ff90d6d84090615a0cb2fc418b12301e79031fe069830301b341feab412516a"
+}
