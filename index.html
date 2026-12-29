@@ -1,68 +1,108 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#070707"><title>Scotch Chess</title><link rel="icon" href="data:,">
-<script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script></head><body>
+<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+<link rel="dns-prefetch" href="//cdnjs.cloudflare.com">
+<style>html,body{margin:0;min-height:100%;background:#070707;color:#f2ede3}#sc-loading{position:fixed;inset:0;display:grid;place-items:center;background:#070707;font:16px Georgia,serif;letter-spacing:.08em;color:#bfa66f}#sc-loading small{display:block;margin-top:12px;color:#a8a296;letter-spacing:0;text-align:center}</style></head><body><div id="sc-loading">SCOTCH CHESS<small>Loading the board…</small></div>
 <script>
 (async()=>{
-  const setStatus=(s)=>{document.title='Scotch Chess · '+s};
-  try{
-    // Remove the previous site's service worker/cache. The old worker used
-    // cache.match(request, {ignoreSearch:true}), which could keep returning the
-    // older, smaller WASM even after a new release was uploaded.
-    if ('serviceWorker' in navigator) {
-      const registrations = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(registrations.map(reg => reg.unregister()));
-      if ('caches' in window) {
-        const names = await caches.keys();
-        await Promise.all(names.filter(name => name === 'gambit-v1' || name.startsWith('scotch-chess'))
-          .map(name => caches.delete(name)));
-      }
-      const pageURL = new URL(location.href);
-      const alreadyReset = pageURL.searchParams.has('scotch-sw-reset');
-      if (navigator.serviceWorker.controller && !alreadyReset) {
-        pageURL.searchParams.set('scotch-sw-reset', '1');
-        location.replace(pageURL.href);
-        return;
-      }
-      if (alreadyReset) {
-        pageURL.searchParams.delete('scotch-sw-reset');
-        history.replaceState(null, '', pageURL.href);
-      }
+ 'use strict';
+ const CFG={url:'./scotch-chess.wasm?v=bfdf7925da4b7310',bootEnd:233916,mqttStart:233917,engineStart:563484,total:79831118,coreLength:7700};
+ const loading=document.getElementById('sc-loading');
+ const progress=t=>{if(loading)loading.firstChild.textContent=t};
+ const loadScript=src=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=()=>reject(new Error('Could not load script: '+src));document.head.appendChild(s)});
+ const text=new TextDecoder(),u32=(b,p)=>new DataView(b.buffer,b.byteOffset+p,4).getUint32(0,true),u64=(b,p)=>Number(new DataView(b.buffer,b.byteOffset+p,8).getBigUint64(0,true));
+ const leb=(bytes,state)=>{let v=0,shift=0,b;do{if(state.p>=bytes.length||shift>28)throw new Error('Invalid WASM section length');b=bytes[state.p++];v|=(b&127)<<shift;shift+=7}while(b&128);return v>>>0};
+ function customSections(bytes){
+  if(bytes.length<8||bytes[0]!==0||bytes[1]!==97||bytes[2]!==115||bytes[3]!==109)throw new Error('Invalid WASM header');
+  const found={};let p=8;
+  while(p<bytes.length){const id=bytes[p++],st={p},n=leb(bytes,st);p=st.p;const end=p+n;if(end>bytes.length)throw new Error('Incomplete WASM section');
+   if(id===0){const ns={p},nl=leb(bytes,ns);p=ns.p;if(p+nl>end)throw new Error('Invalid custom section name');const name=text.decode(bytes.subarray(p,p+nl));p+=nl;found[name]=bytes.subarray(p,end)}p=end;
+  }return found;
+ }
+ function parseScas(data){
+  let p=0;const need=n=>{if(n<0||p+n>data.length)throw new Error('Truncated embedded asset table');const x=data.subarray(p,p+n);p+=n;return x};
+  if(text.decode(need(4))!=='SCAS'||u32(data,p)!==1)throw new Error('Unsupported embedded asset table');p+=4;
+  const count=u32(data,p);p+=4;const assets={};
+  for(let i=0;i<count;i++){const n=new DataView(data.buffer,data.byteOffset+p,2).getUint16(0,true);p+=2;const name=text.decode(need(n));const size=u64(data,p);p+=8;if(!Number.isSafeInteger(size))throw new Error('Invalid asset size');assets[name]=need(size)}
+  if(p!==data.length)throw new Error('Asset table length mismatch');return assets;
+ }
+ function sectionAtRange(bytes,expectedName){
+  const st={p:0};if(bytes[st.p++]!==0)throw new Error('Embedded '+expectedName+' section not found');const n=leb(bytes,st);if(st.p+n!==bytes.length)throw new Error(expectedName+' range size mismatch');
+  const nl=leb(bytes,st),name=text.decode(bytes.subarray(st.p,st.p+nl));st.p+=nl;if(name!==expectedName)throw new Error('Wrong embedded section: '+name);return bytes.subarray(st.p);
+ }
+ function makeLeb(n){const a=[];do{let b=n&127;n>>>=7;if(n)b|=128;a.push(b)}while(n);return new Uint8Array(a)}
+ function makeCustom(name,data){const nb=new TextEncoder().encode(name),n1=makeLeb(nb.length),bodyLen=n1.length+nb.length+data.length,n2=makeLeb(bodyLen),out=new Uint8Array(1+n2.length+bodyLen);let p=0;out[p++]=0;out.set(n2,p);p+=n2.length;out.set(n1,p);p+=n1.length;out.set(nb,p);p+=nb.length;out.set(data,p);return out}
+ function packScas(items){const names=Object.keys(items),chunks=[new TextEncoder().encode('SCAS'),new Uint8Array([1,0,0,0]),new Uint8Array([names.length,0,0,0])];for(const name of names){const nb=new TextEncoder().encode(name),a=items[name],h=new Uint8Array(10);new DataView(h.buffer).setUint16(0,nb.length,true);new DataView(h.buffer).setBigUint64(2,BigInt(a.length),true);chunks.push(h,nb,a)}const out=new Uint8Array(chunks.reduce((s,x)=>s+x.length,0));let p=0;for(const x of chunks){out.set(x,p);p+=x.length}return out}
+ function mqttFromSection(section){
+  let p=0;if(text.decode(section.subarray(p,p+4))!=='SCMT')throw new Error('Invalid embedded MQTT signature');p+=4;
+  if(u32(section,p)!==1)throw new Error('Unsupported embedded MQTT version');p+=4;const size=u64(section,p);p+=8;
+  if(size!==section.length-p)throw new Error('MQTT payload length mismatch');return section.subarray(p);
+ }
+ function engineFromSection(section){
+  let p=0;if(text.decode(section.subarray(p,p+4))!=='SCFS')throw new Error('Invalid embedded Stockfish signature');p+=4;
+  if(u32(section,p)!==1)throw new Error('Unsupported embedded Stockfish version');p+=4;
+  const workerSize=u32(section,p);p+=4;if(workerSize>section.length-p)throw new Error('Truncated Stockfish worker');const worker=section.subarray(p,p+workerSize);p+=workerSize;
+  const gzipSize=u64(section,p);p+=8;if(gzipSize!==section.length-p)throw new Error('Stockfish payload length mismatch');
+  return {worker,gzip:section.subarray(p)};
+ }
+ async function fetchRange(start,end){return fetch(CFG.url,{headers:{Range:`bytes=${start}-${end}`},cache:'force-cache'});}
+ function checkRange(response,start,end){const expected=`bytes ${start}-${end}/${CFG.total}`,actual=response.headers.get('content-range');if(response.status!==206||actual!==expected)throw new Error('Unexpected WASM byte range. Expected '+expected+', received '+(actual||response.status));}
+ let fullFile=null,legacyAssets=null,mqttBytes=null,engineData=null,mqttPromise=null,enginePromise=null;
+ try{
+  // Remove the old full-file service worker once; it can return a stale 79 MB response.
+  if(navigator.serviceWorker&&navigator.serviceWorker.controller&&!new URL(location.href).searchParams.has('sc-cleaned')){
+   const u=new URL(location.href);u.searchParams.set('sc-cleaned','1');
+   try{const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.unregister()));if(window.caches){const keys=await caches.keys();await Promise.all(keys.filter(k=>k==='gambit-v1'||k.startsWith('scotch-chess')).map(k=>caches.delete(k)))}}catch(e){console.warn('Legacy cache cleanup:',e)}
+   location.replace(u.href);return;
+  }
+  const cleanURL=new URL(location.href);if(cleanURL.searchParams.has('sc-cleaned')){cleanURL.searchParams.delete('sc-cleaned');history.replaceState(null,'',cleanURL.href)}
+  progress('Loading the fast board…');
+  // Rules library is started in parallel with the small first range. It remains the app's only CDN dependency.
+  const chessReady=loadScript('https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js');
+  const response=await fetchRange(0,CFG.bootEnd);if(!response.ok)throw new Error('Could not load Scotch Chess WASM ('+response.status+')');
+  let bootBytes,assets;
+  if(response.status===206){checkRange(response,0,CFG.bootEnd);bootBytes=new Uint8Array(await response.arrayBuffer());if(bootBytes.length!==CFG.bootEnd+1)throw new Error('Incomplete Scotch Chess startup range');const sections=customSections(bootBytes);if(!sections['scotch.assets'])throw new Error('WASM startup asset section is missing');assets=parseScas(sections['scotch.assets'])}
+  else{
+   // Range fallback: keep the complete download available for lazy features, but compile only the startup section.
+   fullFile=new Uint8Array(await response.arrayBuffer());const sections=customSections(fullFile);if(!sections['scotch.assets'])throw new Error('WASM startup asset section is missing');assets=parseScas(sections['scotch.assets']);
+   if(sections['scotch.mqtt'])mqttBytes=mqttFromSection(sections['scotch.mqtt']);
+   if(sections['scotch.stockfish'])engineData=engineFromSection(sections['scotch.stockfish']);
+   const core=fullFile.subarray(0,CFG.coreLength),asset=makeCustom('scotch.assets',packScas(assets));bootBytes=new Uint8Array(core.length+asset.length);bootBytes.set(core);bootBytes.set(asset,core.length);
+  }
+  for(const name of ['app.js','logo.webp','pieces.webp','badges.webp'])if(!assets[name]?.length)throw new Error('Missing embedded asset: '+name);
+  progress('Starting the board…');
+  const mod=await WebAssembly.compile(bootBytes);const instance=await WebAssembly.instantiate(mod,{});window.SC_WASM=instance.exports;
+  const makeURL=(data,type)=>URL.createObjectURL(new Blob([data],{type}));
+  window.SC_ASSET_URLS={logo:makeURL(assets['logo.webp'],'image/webp'),pieces:makeURL(assets['pieces.webp'],'image/webp'),badges:makeURL(assets['badges.webp'],'image/webp')};
+  window.SC_LOAD_MQTT=()=>{
+   if(mqttPromise)return mqttPromise;
+   mqttPromise=(async()=>{
+    if(!mqttBytes){
+     if(fullFile){const s=customSections(fullFile);if(s['scotch.mqtt'])mqttBytes=mqttFromSection(s['scotch.mqtt'])}
+     if(!mqttBytes){const r=await fetchRange(CFG.mqttStart,CFG.engineStart-1);if(!r.ok)throw new Error('Could not load embedded P2P client ('+r.status+')');if(r.status===206){checkRange(r,CFG.mqttStart,CFG.engineStart-1);const raw=new Uint8Array(await r.arrayBuffer());mqttBytes=mqttFromSection(sectionAtRange(raw,'scotch.mqtt'))}else{const all=new Uint8Array(await r.arrayBuffer());const s=customSections(all);if(s['scotch.mqtt'])mqttBytes=mqttFromSection(s['scotch.mqtt']);else throw new Error('Embedded MQTT section not found')}}
     }
-    setStatus('Loading Scotch Chess WASM (includes Stockfish)');
-    // The version query and no-store policy prevent an older main WASM from
-    // being reused by the browser's HTTP cache.
-    const response=await fetch('./scotch-chess.wasm?v=embedded-stockfish-v2',{cache:'no-store'});
-    if(!response.ok)throw new Error('Could not load scotch-chess.wasm ('+response.status+')');
-    const bytes=await response.arrayBuffer();
-    const module=await WebAssembly.compile(bytes);
-    const sections=WebAssembly.Module.customSections(module,'scotch.assets');
-    if(!sections.length)throw new Error('WASM asset section is missing');
-    const data=new Uint8Array(sections[0]);let p=0;
-    const take=n=>{const v=data.subarray(p,p+n);p+=n;return v};
-    const u16=()=>{const v=new DataView(data.buffer,data.byteOffset+p,2).getUint16(0,true);p+=2;return v};
-    const u32=()=>{const v=new DataView(data.buffer,data.byteOffset+p,4).getUint32(0,true);p+=4;return v};
-    const u64=()=>{const v=Number(new DataView(data.buffer,data.byteOffset+p,8).getBigUint64(0,true));p+=8;return v};
-    if(new TextDecoder().decode(take(4))!=='SCAS'||u32()!==1)throw new Error('Invalid Scotch asset pack');
-    const count=u32(),assets={};
-    for(let i=0;i<count;i++){const name=new TextDecoder().decode(take(u16()));const size=u64();assets[name]=take(size)}
-    if(p!==data.length)throw new Error('WASM asset data length mismatch');
-    for(const name of ['app.js','mqtt.js','stockfish-worker.js','logo.webp','pieces.webp','badges.webp','stockfish-19.wasm.gz']) {
-      if(!assets[name] || !assets[name].byteLength) {
-        throw new Error('WASM build is outdated or mismatched: missing embedded asset '+name+'. Found: '+Object.keys(assets).join(', '));
-      }
+    await loadScript(makeURL(mqttBytes,'text/javascript'));
+   })().catch(e=>{mqttPromise=null;throw e});return mqttPromise;
+  };
+  window.SC_LOAD_ENGINE=()=>{
+   if(engineData)return Promise.resolve(engineData.gzip);
+   if(enginePromise)return enginePromise;
+   enginePromise=(async()=>{
+    progress('Preparing Stockfish 19…');
+    if(!engineData){
+     if(fullFile){const s=customSections(fullFile);if(s['scotch.stockfish'])engineData=engineFromSection(s['scotch.stockfish'])}
+     if(!engineData){const r=await fetchRange(CFG.engineStart,CFG.total-1);if(!r.ok)throw new Error('Could not load embedded Stockfish ('+r.status+')');
+      if(r.status===206){checkRange(r,CFG.engineStart,CFG.total-1);const raw=new Uint8Array(await r.arrayBuffer());engineData=engineFromSection(sectionAtRange(raw,'scotch.stockfish'))}
+      else{const all=new Uint8Array(await r.arrayBuffer()),s=customSections(all);if(s['scotch.stockfish'])engineData=engineFromSection(s['scotch.stockfish']);else throw new Error('Embedded Stockfish section not found')}
+     }
     }
-    const instance=await WebAssembly.instantiate(module,{});
-    window.SC_WASM=instance.exports;
-    const makeURL=(name,type)=>URL.createObjectURL(new Blob([assets[name]],{type}));
-    window.SC_ASSET_URLS={logo:makeURL('logo.webp','image/webp'),pieces:makeURL('pieces.webp','image/webp'),badges:makeURL('badges.webp','image/webp')};
-    window.SC_ENGINE_GZIP=assets['stockfish-19.wasm.gz'];
-    window.SC_WORKER_URL=makeURL('stockfish-worker.js','text/javascript');
-    document.querySelector('link[rel=icon]').href=window.SC_ASSET_URLS.logo;
-    if(typeof Chess==='undefined')throw new Error('The chess.js 0.10.3 rules library could not load from cdnjs.');
-    const loadScript=src=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=()=>reject(new Error('Could not load bundled app script'));document.head.appendChild(s)});
-    setStatus('Starting');
-    await loadScript(makeURL('mqtt.js','text/javascript'));
-    await loadScript(makeURL('app.js','text/javascript'));
-  }catch(e){console.error(e);document.body.innerHTML='<pre style="color:#f2ede3;background:#070707;padding:2rem;font:16px monospace">Scotch Chess could not start: '+String(e.message||e).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))+'</pre>'}
+    window.SC_WORKER_URL=makeURL(engineData.worker,'text/javascript');return engineData.gzip;
+   })().catch(e=>{enginePromise=null;throw e});return enginePromise;
+  };
+  document.querySelector('link[rel=icon]').href=window.SC_ASSET_URLS.logo;
+  await chessReady;if(typeof Chess==='undefined')throw new Error('The chess.js rules library could not be loaded.');
+  progress('Opening Scotch Chess…');await loadScript(makeURL(assets['app.js'],'text/javascript'));
+  if(loading)loading.remove();
+ }catch(e){console.error(e);if(loading)loading.innerHTML='Scotch Chess could not start.<small>'+String(e.message||e).replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))+'</small>'}
 })();
 </script></body></html>
